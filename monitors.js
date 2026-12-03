@@ -1,5 +1,5 @@
 'use strict';
-// Collectors for the Activity / Local LLM / Hindsight tabs. Each returns plain JSON for the dashboard.
+// Collectors for the Activity / Local LLM tabs. Each returns plain JSON for the dashboard.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -11,7 +11,6 @@ const HOUR = 3600000, DAY = 24 * HOUR;
 const HEADROOM = (process.env.HEADROOM_INSTANCES || 'claude=8787,hermes=8788').split(',').map((pair) => {
   const [name, port] = pair.split('='); return { name, port: Number(port) };
 }).filter((x) => x.name && x.port);
-const HINDSIGHT_URL = process.env.HINDSIGHT_URL || 'http://127.0.0.1:8888';
 const LMSTUDIO_URL = process.env.LMSTUDIO_URL || 'http://127.0.0.1:1234';
 const LMSTUDIO_LOGS = process.env.LMSTUDIO_LOGS || path.join(HOME, '.lmstudio', 'server-logs');
 const TRANSCRIPT_ROOTS = (process.env.TRANSCRIPT_ROOTS || ['.claude', '.claude2', '.claude-shared'].map((d) => path.join(HOME, d, 'projects')).join(':')).split(':');
@@ -249,76 +248,6 @@ async function localLlm() {
   };
 }
 
-// ---------- Hindsight (Prometheus /metrics, no API key needed) ----------
-function parseProm(text) {
-  const out = [];
-  for (const line of text.split('\n')) {
-    if (!line || line[0] === '#') continue;
-    const m = line.match(/^([a-zA-Z_:][\w:]*)(?:\{(.*)\})?\s+(\S+)/); if (!m) continue;
-    const labels = {}; if (m[2]) for (const kv of m[2].matchAll(/(\w+)="((?:[^"\\]|\\.)*)"/g)) labels[kv[1]] = kv[2];
-    out.push({ name: m[1], labels, value: Number(m[3]) });
-  }
-  return out;
-}
-function groupSum(rows, name, key, filter = () => true) {
-  const g = {}; for (const r of rows) if (r.name === name && filter(r.labels)) g[r.labels[key] ?? '—'] = (g[r.labels[key] ?? '—'] || 0) + r.value; return g;
-}
-async function containerStats(name) {
-  try {
-    const out = await run('docker', ['stats', '--no-stream', '--format', '{{json .}}', name], 8000);
-    const s = JSON.parse(out.trim().split('\n')[0]); return { cpu: s.CPUPerc, mem: s.MemUsage, memPct: s.MemPerc, net: s.NetIO, block: s.BlockIO };
-  } catch { return null; }
-}
-let containerCache = { at: 0, data: null };
-// Prometheus counters reset when the container restarts. Fold each scrape into running totals kept in
-// hindsight-counters.json: same process start -> add the delta; new process start -> add the raw value.
-function accumulate(raw, start) {
-  const st = readStoreJson('hindsight-counters.json', null) || { since: Date.now(), start: null, last: {}, total: {} };
-  const restarted = st.start !== start;
-  for (const [k, v] of Object.entries(raw)) {
-    const prev = restarted ? 0 : (st.last[k] ?? 0);
-    st.total[k] = (st.total[k] || 0) + Math.max(0, v >= prev ? v - prev : v);
-  }
-  st.last = raw; st.start = start; st.restarts = (st.restarts || 0) + (restarted && st.lastSeen ? 1 : 0); st.lastSeen = Date.now();
-  writeStoreJson('hindsight-counters.json', st);
-  return st;
-}
-function flat(prefix, obj, into) { for (const [k, v] of Object.entries(obj)) into[`${prefix}|${k}`] = v; return into; }
-function unflat(total, prefix) { const o = {}; for (const [k, v] of Object.entries(total)) if (k.startsWith(prefix + '|')) o[k.slice(prefix.length + 1)] = v; return o; }
-async function hindsight() {
-  try {
-    const [health, metrics] = await Promise.all([getJson(`${HINDSIGHT_URL}/health`).catch((e) => ({ status: 'error', error: e.message })), get(`${HINDSIGHT_URL}/metrics`)]);
-    const rows = parseProm(metrics);
-    const durSum = groupSum(rows, 'hindsight_llm_duration_seconds_sum', 'scope'), durCount = groupSum(rows, 'hindsight_llm_duration_seconds_count', 'scope');
-    const calls = groupSum(rows, 'hindsight_llm_calls_total', 'scope'), failed = groupSum(rows, 'hindsight_llm_calls_total', 'scope', (l) => l.success !== 'true');
-    const tin = groupSum(rows, 'hindsight_llm_tokens_input_tokens_total', 'scope'), tout = groupSum(rows, 'hindsight_llm_tokens_output_tokens_total', 'scope');
-    const scopes = Object.keys({ ...calls, ...tin }).map((scope) => ({ scope, calls: calls[scope] || 0, failed: failed[scope] || 0, inTokens: tin[scope] || 0, outTokens: tout[scope] || 0,
-      avgS: durCount[scope] ? durSum[scope] / durCount[scope] : null })).sort((a, b) => b.calls - a.calls);
-    const ops = groupSum(rows, 'hindsight_operation_operations_total', 'operation');
-    const endpoints = groupSum(rows, 'hindsight_http_requests_total', 'endpoint', (l) => !/^\/(metrics|health|docs|openapi)/.test(l.endpoint));
-    const errors = groupSum(rows, 'hindsight_http_requests_total', 'status_class', (l) => l.status_class !== '2xx');
-    const models = groupSum(rows, 'hindsight_llm_calls_total', 'model');
-    const one = (n) => rows.find((r) => r.name === n)?.value ?? null;
-    const raw = {}; flat('calls', calls, raw); flat('failed', failed, raw); flat('in', tin, raw); flat('out', tout, raw); flat('durSum', durSum, raw); flat('durCount', durCount, raw);
-    flat('op', ops, raw); flat('ep', endpoints, raw); flat('err', errors, raw); flat('model', models, raw);
-    raw['docs|all'] = rows.filter((r) => r.name === 'hindsight_retain_documents_total').reduce((a, r) => a + r.value, 0);
-    const acc = accumulate(raw, one('process_start_time_seconds'));
-    const T = (p) => unflat(acc.total, p);
-    const [tc, tf, ti, to, ts, tn] = ['calls', 'failed', 'in', 'out', 'durSum', 'durCount'].map(T);
-    const lifetime = { since: acc.since, restarts: acc.restarts || 0, operations: T('op'), models: T('model'), httpErrors: T('err'), retainedDocs: acc.total['docs|all'] || 0,
-      endpoints: Object.entries(T('ep')).sort((a, b) => b[1] - a[1]).slice(0, 10),
-      scopes: Object.keys({ ...tc, ...ti }).map((scope) => ({ scope, calls: tc[scope] || 0, failed: tf[scope] || 0, inTokens: ti[scope] || 0, outTokens: to[scope] || 0,
-        avgS: tn[scope] ? ts[scope] / tn[scope] : null })).sort((a, b) => b.calls - a.calls) };
-    if (Date.now() - containerCache.at > 30000) containerCache = { at: Date.now(), data: await containerStats(process.env.HINDSIGHT_CONTAINER || 'hindsight') };
-    const start = one('process_start_time_seconds');
-    return { status: health.status === 'healthy' ? 'ok' : 'degraded', health, scopes, models, operations: ops,
-      endpoints: Object.entries(endpoints).sort((a, b) => b[1] - a[1]).slice(0, 10), httpErrors: errors,
-      retainedDocs: rows.filter((r) => r.name === 'hindsight_retain_documents_total').reduce((a, r) => a + r.value, 0),
-      processMem: one('process_resident_memory_bytes'), uptimeS: start ? Date.now() / 1000 - start : null, container: containerCache.data,
-      ui: process.env.HINDSIGHT_UI || 'http://127.0.0.1:9999', lifetime };
-  } catch (error) { return { status: 'down', error: error.message }; }
-}
-
 // ---------- Resource time series (sampled once a minute, appended to series.jsonl, 30 days kept) ----------
 let series = null;
 function loadSeries() { if (!series) series = compactJsonl('series.jsonl', KEEP.series); return series; }
@@ -327,9 +256,8 @@ async function sample() {
     loadSeries();
     const [g] = await gpu(); scanLmLog();
     const hr = await Promise.all(HEADROOM.map((i) => getJson(`http://127.0.0.1:${i.port}/stats`, 3000).then((s) => s.requests?.total ?? null).catch(() => null)));
-    const hs = await hindsight(); // also folds Hindsight counters into the persistent totals every minute
     const row = { t: Date.now(), gpu: g?.util ?? null, vram: g?.memUsed ?? null, power: g?.power ?? null, load: +os.loadavg()[0].toFixed(2),
-      lm: lmLog.done.filter((r) => r.t >= Date.now() - 60000).length, hr, hsCalls: hs.lifetime ? hs.lifetime.scopes.reduce((a, x) => a + x.calls, 0) : null };
+      lm: lmLog.done.filter((r) => r.t >= Date.now() - 60000).length, hr };
     series.push(row); appendJsonl('series.jsonl', [row]);
     const cut = Date.now() - KEEP.series; while (series.length && series[0].t < cut) series.shift();
   } catch {}
@@ -344,4 +272,4 @@ function seriesWindow(ms) {
   return step === 1 ? rows : rows.filter((_, i) => i % step === 0);
 }
 
-module.exports = { headroom, tools, localLlm, hindsight, series: seriesWindow, startSampling, parseProm, accumulate, STORE, HEADROOM };
+module.exports = { headroom, tools, localLlm, series: seriesWindow, startSampling, STORE, HEADROOM };

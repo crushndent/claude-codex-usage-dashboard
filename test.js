@@ -11,7 +11,7 @@ assert.strictEqual(p.weekly.remainingPercent, 30);
 const dashboard = fs.readFileSync(path.join(__dirname, 'dashboard.html'), 'utf8');
 assert.doesNotMatch(dashboard, /prewarm/i);
 assert.match(dashboard, /time left/);
-assert.match(dashboard, /data-tab="hindsight"/);
+assert.doesNotMatch(dashboard, /hindsight/i);
 console.log('tests passed');
 const { balanceTrend } = require('./server');
 const D = 86400000, now = 10 * D;
@@ -20,20 +20,17 @@ assert.strictEqual(t.startValue, 100); assert.strictEqual(t.spent, 25); assert.s
 assert.strictEqual(t.spentPercent, 25); assert.strictEqual(t.since, 3 * D);
 assert.strictEqual(balanceTrend([{ t: now, v: 5 }], now).spent, null);
 console.log('trend tests passed');
-const { parseProm } = require('./monitors');
-const rows = parseProm('# HELP x\nhindsight_llm_calls_total{scope="recall",success="true"} 3.0\nup 1\n');
-assert.strictEqual(rows[0].labels.scope, 'recall'); assert.strictEqual(rows[0].value, 3); assert.strictEqual(rows[1].name, 'up');
-console.log('monitor tests passed');
+const { quotaTrend, kiloError } = require('./server');
 {
-  const fs2 = require('fs'), os2 = require('os'), path2 = require('path');
-  const dir = fs2.mkdtempSync(path2.join(os2.tmpdir(), 'llmfuel-'));
-  process.env.LLM_FUEL_HISTORY_DIR = dir;
-  delete require.cache[require.resolve('./monitors')];
-  const m = require('./monitors');
-  m.accumulate({ 'calls|a': 5 }, 100);
-  m.accumulate({ 'calls|a': 8 }, 100);          // +3
-  const st = m.accumulate({ 'calls|a': 2 }, 200); // restart: +2
-  assert.strictEqual(st.total['calls|a'], 10); assert.strictEqual(st.restarts, 1);
-  fs2.rmSync(dir, { recursive: true });
-  console.log('persistence tests passed');
+  const H = 3600000, now = 100 * H;
+  // 80% -> 70% over 2h = 5%/h; 70% left at 5%/h empties in 14h, before a reset 20h away.
+  const hist = [{ t: now - 2 * H, five: 80 }, { t: now - H, five: 75 }, { t: now, five: 70 }];
+  const q = quotaTrend(hist, 'five', { now, lookbackMs: 2 * H, remaining: 70, resetAt: now + 20 * H });
+  assert.strictEqual(q.perHour, 5); assert.strictEqual(q.emptyAt, now + 14 * H); assert.strictEqual(q.beforeReset, true);
+  // A refill (rise) restarts the measurement, so the rate covers only the post-refill segment.
+  const refill = [{ t: now - 2 * H, five: 10 }, { t: now - H, five: 100 }, { t: now, five: 96 }];
+  assert.strictEqual(quotaTrend(refill, 'five', { now, lookbackMs: 2 * H }).perHour, 4);
+  assert.strictEqual(quotaTrend([{ t: now, five: 50 }], 'five', { now, lookbackMs: H }).perHour, null);
+  assert.match(kiloError({ message: 'Command failed\nYour Kilo login has expired or was revoked.' }), /kilo auth login/);
+  console.log('quota trend tests passed');
 }

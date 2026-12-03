@@ -328,6 +328,13 @@ function balanceTrend(history, now = Date.now(), windowMs = 7 * DAY) {
     spentPercent: startValue > 0 ? spent / startValue * 100 : null, perDay,
     daysLeft: perDay > 0 ? latest / perDay : null, points: points.map((x) => [x.t, x.v]) };
 }
+function kiloError(error) {
+  const text = `${error?.stderr || ''} ${error?.message || ''}`;
+  if (/expired or was revoked|invalid token|401/i.test(text)) return 'Kilo login expired or was revoked. Run `kilo auth login` to sign in again.';
+  if (error?.code === 'ENOENT') return 'kilo CLI not found; set KILO_BIN';
+  if (error?.killed) return 'kilo profile timed out';
+  return `kilo profile failed: ${text.replace(/\x1b\[[0-9;]*m/g, '').trim().split('\n').pop().slice(0, 160)}`;
+}
 async function readKilo(config) {
   const manual = configuredBalance('kilo', 'Kilo Code', config);
   try {
@@ -336,7 +343,91 @@ async function readKilo(config) {
     if (!Number.isFinite(remaining)) throw new Error('balance missing from profile');
     recordBalance('kilo', remaining);
     return { id: 'kilo', name: 'Kilo Code', kind: 'balance', remaining, unit: raw.currency || 'USD', fetchedAt: Date.now(), trend: balanceTrend(readHistory('kilo')) };
-  } catch (error) { return manual || unavailable('kilo', 'Kilo Code', 'balance', 'Kilo profile unavailable; add config.json fallback'); }
+  } catch (error) {
+    if (manual) return manual;
+    const reason = kiloError(error);
+    // Keep the last recorded balance on screen, clearly marked stale, instead of a blank card.
+    const history = readHistory('kilo'); const last = history[history.length - 1];
+    if (!last) return unavailable('kilo', 'Kilo Code', 'balance', reason);
+    return { id: 'kilo', name: 'Kilo Code', kind: 'balance', remaining: last.v, unit: 'USD', fetchedAt: last.t, detail: 'last recorded balance',
+      warning: reason, trend: balanceTrend(history, last.t) };
+  }
+}
+// Quota history: JSONL per account ({t, five, weekly, fiveReset, weeklyReset}) of remaining percentages.
+const QUOTA_MIN_GAP_MS = 60000;
+function quotaFile(id) { return path.join(paths.history, `${id}-quota.jsonl`); }
+function readQuotaHistory(id) {
+  let text = ''; try { text = fs.readFileSync(quotaFile(id), 'utf8'); } catch { return []; }
+  return text.split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } })
+    .filter((x) => x && Number.isFinite(x.t)).sort((a, b) => a.t - b.t);
+}
+function recordQuota(provider, at = provider.fetchedAt || Date.now()) {
+  if (provider.kind !== 'quota' || provider.status === 'unavailable' || (!provider.five && !provider.weekly)) return;
+  const row = { t: at, five: provider.five?.remainingPercent ?? null, weekly: provider.weekly?.remainingPercent ?? null,
+    fiveReset: provider.five?.resetAt ?? null, weeklyReset: provider.weekly?.resetAt ?? null };
+  const history = readQuotaHistory(provider.id);
+  const last = history[history.length - 1];
+  if (last && at <= last.t) return;
+  const same = last && last.five === row.five && last.weekly === row.weekly;
+  if (last && (at - last.t < QUOTA_MIN_GAP_MS || (same && at - last.t < SAMPLE_MS))) return;
+  try {
+    fs.mkdirSync(paths.history, { recursive: true });
+    const keep = history.filter((x) => x.t >= at - HISTORY_KEEP_MS);
+    if (keep.length < history.length) fs.writeFileSync(quotaFile(provider.id), keep.map((x) => JSON.stringify(x)).join('\n') + '\n');
+    fs.appendFileSync(quotaFile(provider.id), JSON.stringify(row) + '\n');
+  } catch {}
+}
+// Rate of decline in remaining-% per hour over the lookback, measured only since the last refill (a rise of >2 points).
+function quotaTrend(history, key, { now = Date.now(), lookbackMs, remaining = null, resetAt = null, chartMs = lookbackMs } = {}) {
+  const pts = history.filter((x) => Number.isFinite(x[key]) && x.t >= now - Math.max(lookbackMs, chartMs) && x.t <= now).map((x) => [x.t, x[key]]);
+  const chart = pts.filter((p) => p[0] >= now - chartMs);
+  let start = 0;
+  for (let i = 1; i < pts.length; i += 1) if (pts[i][1] > pts[i - 1][1] + 2) start = i;
+  const segment = pts.slice(start).filter((p) => p[0] >= now - lookbackMs);
+  const out = { lookbackMs, points: chart, perHour: null, spanMs: 0, emptyAt: null, beforeReset: null };
+  if (segment.length < 2) return out;
+  const first = segment[0], last = segment[segment.length - 1];
+  out.spanMs = last[0] - first[0];
+  if (out.spanMs < 15 * 60000) return out; // too noisy under 15 minutes
+  out.perHour = Math.max(0, (first[1] - last[1]) / (out.spanMs / 3600000));
+  const left = Number.isFinite(remaining) ? remaining : last[1];
+  if (out.perHour > 0) {
+    out.emptyAt = now + left / out.perHour * 3600000;
+    if (resetAt) out.beforeReset = out.emptyAt < resetAt;
+  }
+  return out;
+}
+const QUOTA_LOOKBACK = { five: 2 * 3600000, weekly: DAY };
+function attachQuotaTrends(provider, now = Date.now()) {
+  if (provider.kind !== 'quota' || provider.status === 'unavailable') return provider;
+  const history = readQuotaHistory(provider.id);
+  for (const key of ['five', 'weekly']) {
+    const w = provider[key]; if (!w) continue;
+    // Some providers (Codex) report a weekly window in the "five" slot, so size by window length when known.
+    const long = w.windowMs ? w.windowMs >= DAY : key === 'weekly';
+    const lookbackMs = long ? QUOTA_LOOKBACK.weekly : QUOTA_LOOKBACK.five;
+    w.trend = quotaTrend(history, key, { now, lookbackMs, remaining: w.remainingPercent, resetAt: w.resetAt, chartMs: long ? 7 * DAY : 5 * 3600000 });
+  }
+  return provider;
+}
+// Codex session logs carry past rate-limit snapshots; use them to seed history so a rate shows immediately.
+function seedCodexHistory(provider, sessionsDir = paths.codex) {
+  if (readQuotaHistory(provider.id).length) return;
+  const rows = [];
+  for (let offset = 0; offset < 7; offset += 1) {
+    const dir = codexDay(new Date(Date.now() - offset * DAY), sessionsDir);
+    let files = []; try { files = fs.readdirSync(dir).filter((x) => x.endsWith('.jsonl')); } catch { continue; }
+    for (const file of files) {
+      let text = ''; try { text = fs.readFileSync(path.join(dir, file), 'utf8'); } catch { continue; }
+      for (const line of text.split('\n')) {
+        if (!line.includes('rate_limits')) continue;
+        let event; try { event = JSON.parse(line); } catch { continue; }
+        const at = epoch(event?.timestamp); const limits = event?.payload?.rate_limits;
+        if (at && limits) rows.push(quotaProvider(provider.id, 'Codex', limits, at));
+      }
+    }
+  }
+  rows.sort((a, b) => a.fetchedAt - b.fetchedAt).forEach((row) => recordQuota(row));
 }
 let cache = { at: 0, data: null };
 async function usage() {
@@ -348,6 +439,8 @@ async function usage() {
     ? config.accounts.codex : [{ sessionsDir: paths.codex }];
   const claudeAccounts = await Promise.all(claudeEntries.map(readClaudeLive));
   const codexAccounts = await Promise.all(codexEntries.map(readCodexLive));
+  codexAccounts.forEach((p, i) => seedCodexHistory(p, codexEntries[i].sessionsDir || paths.codex));
+  [...claudeAccounts, ...codexAccounts].forEach((p) => { recordQuota(p); attachQuotaTrends(p); });
   const anthropicApi = configuredBalance('anthropicApi', 'Anthropic API', config)
     || unavailable('anthropicApi', 'Anthropic API', 'balance', 'Add the current API balance to config.json');
   const kilo = await readKilo(config);
@@ -371,7 +464,6 @@ const api = {
     const range = { '24h': DAY, '7d': 7 * DAY, '30d': 30 * DAY }[q.get('range')] ? q.get('range') : '24h';
     return cached('local:' + range, 5000, async () => ({ generatedAt: Date.now(), ...await monitors.localLlm(), range, series: monitors.series({ '24h': DAY, '7d': 7 * DAY, '30d': 30 * DAY }[range]) }));
   },
-  '/api/hindsight': () => cached('hindsight', 8000, async () => ({ generatedAt: Date.now(), ...await monitors.hindsight() })),
 };
 // Read-only proxy so each headroom dashboard can sit in a tab (works over the tailnet too, where 127.0.0.1 would not).
 const HR_PATHS = /^\/(dashboard(\/static\/[\w.-]+)?|stats|stats-history|stats-lifetime|health|transformations\/feed)(\?.*)?$/;
@@ -408,9 +500,9 @@ const server = http.createServer(async (req, res) => {
 });
 if (require.main === module) {
   server.listen(PORT, HOST, () => console.log(`LLM Fuel: http://${HOST}:${PORT}`));
-  // Keep sampling balances even when no dashboard tab is open.
-  const sample = () => readKilo({}).catch(() => {});
-  sample(); setInterval(sample, SAMPLE_MS).unref();
+  // Keep sampling Kilo balance and Claude/Codex quotas even when no dashboard tab is open.
+  const sample = () => usage().catch(() => {});
+  sample(); setInterval(sample, 5 * 60000).unref();
   monitors.startSampling();
 }
-module.exports = { quotaWindow, quotaProvider, readCodex, usage, server, balanceTrend };
+module.exports = { quotaWindow, quotaProvider, readCodex, usage, server, balanceTrend, quotaTrend, kiloError };

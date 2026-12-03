@@ -34,7 +34,7 @@ Claude account and `providers.anthropicApi.remaining` in the ignored
 ## Start
 
 ```bash
-cd 30ref/llm_dashboard
+cd 10projects/AI/llm_dashboard
 npm start
 ```
 
@@ -171,18 +171,21 @@ then extended into a six-tool remaining-fuel dashboard. See `LICENSE`.
 
 ## Monitoring tabs
 
-The page has tabs (deep-linkable as `#fuel`, `#activity`, `#local`, `#hindsight`, `#headroom`):
+The page has tabs (deep-linkable as `#fuel`, `#activity`, `#local`, `#headroom`):
 
 1. **Activity** — each Headroom proxy (`HEADROOM_INSTANCES`, default `claude=8787,hermes=8788`): prompt-cache hit rate, requests, tokens, savings, latency, MCP results, recent requests. Also tool and MCP call counts for the last 24h, parsed from Claude Code transcripts (`TRANSCRIPT_ROOTS`) and Codex sessions (`CODEX_ROOTS`).
 2. **Local LLM** — LM Studio (`LMSTUDIO_URL`) loaded models, plus 1h/24h throughput and prompt-cache reuse parsed from llama.cpp timing lines in `~/.lmstudio/server-logs`. Also GPU utilization, VRAM by process, and power (`nvidia-smi`), with 24h sparklines that are sampled every minute and kept in memory.
-3. **Hindsight** — LLM calls and tokens by operation, operations, endpoints and DB pool, from Hindsight's Prometheus `/metrics` (no API key needed), plus `docker stats` for the container.
-4. **Headroom** — the Headroom dashboard embedded through a read-only GET proxy at `/hr/<instance>/…` (settings and other writes are blocked), so it also works over the tailnet.
+3. **Headroom** — the Headroom dashboard embedded through a read-only GET proxy at `/hr/<instance>/…` (settings and other writes are blocked), so it also works over the tailnet.
 
 ### Persistent history
 
-Everything is stored in `~/.local/share/llm-fuel/` (override with `LLM_FUEL_HISTORY_DIR`), so it survives dashboard restarts, the nightly headroom restart, Hindsight container restarts, and LM Studio log rotation:
+Everything is stored in `~/.local/share/llm-fuel/` (override with `LLM_FUEL_HISTORY_DIR`), so it survives dashboard restarts, the nightly headroom restart, and LM Studio log rotation:
 
-1. `series.jsonl` — per-minute GPU/VRAM/power/load, LM Studio completions, headroom request totals, Hindsight call totals. Kept 30 days; the Local LLM tab offers 24h / 7d / 30d views.
+1. `series.jsonl` — per-minute GPU/VRAM/power/load, LM Studio completions, headroom request totals. Kept 30 days; the Local LLM tab offers 24h / 7d / 30d views.
 2. `lm-requests.jsonl` + `lm-state.json` — one record per completed LM Studio request, plus the log file and byte offset to resume from (no re-reads or duplicates). Kept 30 days.
-3. `hindsight-counters.json` — running totals of Hindsight's Prometheus counters. A new container start is detected through `process_start_time_seconds`, and its counts are added on top. The Hindsight tab switches between "all time (saved)" and "this container run".
-4. `kilo-balance.jsonl` — Kilo balance snapshots (kept 90 days).
+3. `kilo-balance.jsonl` — Kilo balance snapshots (kept 90 days). If `kilo profile` fails (for example an expired or revoked login), the card keeps the last recorded balance, marked stale, and says to run `kilo auth login`.
+4. `<account>-quota.jsonl` — Claude and Codex remaining-% snapshots (5 hour and weekly), sampled every 5 minutes in the background and on change (kept 90 days). Codex history is seeded from the last 7 days of `~/.codex/sessions` on first run.
+
+### Rate of decline
+
+Each Claude/Codex quota window shows its **decline**: the average drop in remaining % over the last 2h (5 hour window) or 24h (weekly window, shown as %/day), measured only since the last refill. It also projects when the window empties at that rate and whether that happens before the reset, with a sparkline of remaining % (5h for short windows, 7 days for weekly). It needs 15 minutes of samples before showing a rate.
