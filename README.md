@@ -207,7 +207,7 @@ Everything is stored in `~/.local/share/llm-fuel/` (override with `LLM_FUEL_HIST
 
 1. `series.jsonl` — per-minute GPU/VRAM/power/load, LM Studio completions, headroom request totals. Kept 30 days; the Local LLM tab offers 24h / 7d / 30d views.
 2. `lm-requests.jsonl` + `lm-state.json` — one record per completed LM Studio request, plus the log file and byte offset to resume from (no re-reads or duplicates). Kept 30 days.
-3. `kilo-balance.jsonl` — Kilo balance snapshots (kept 90 days). If `kilo profile` fails (for example an expired or revoked login), the card keeps the last recorded balance, marked stale, and says to run `kilo auth login`.
+3. `kilo-balance.jsonl` — Kilo balance snapshots (kept 90 days). If `kilo profile` fails (for example an expired or revoked login), the card keeps the last recorded balance, marked stale, and says to run `kilo auth login`. Momentary $0 readings that return to the previous balance are ignored in the trend; a new $0 is shown once it has lasted 15 minutes.
 4. `<account>-quota.jsonl` — Claude and Codex remaining-% snapshots (5 hour and weekly), sampled every 5 minutes in the background and on change (kept 90 days). Codex history is seeded from the last 7 days of `~/.codex/sessions` on first run.
 
 ### Rate of decline

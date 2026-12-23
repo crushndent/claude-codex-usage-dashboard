@@ -382,8 +382,27 @@ function recordBalance(id, value, at = Date.now()) {
     fs.appendFileSync(historyFile(id), JSON.stringify({ t: at, v: value }) + '\n');
   } catch {}
 }
+// `kilo profile` sometimes reports 0 for a minute and then the real balance again. Counting that as spend plus a
+// top-up inflates the trend by the whole balance, so drop zero runs that return to the previous balance, and hold
+// back a new zero until it has lasted ZERO_CONFIRM_MS. A balance that really runs out is kept.
+const ZERO_CONFIRM_MS = 15 * 60000;
+const ZERO_TOLERANCE = 2;
+function cleanBalances(history, now = Date.now()) {
+  const out = [];
+  for (let i = 0; i < history.length; i += 1) {
+    if (history[i].v !== 0) { out.push(history[i]); continue; }
+    let end = i; while (end < history.length && history[end].v === 0) end += 1;
+    const prev = out[out.length - 1]; const next = history[end];
+    const glitch = prev && prev.v > ZERO_TOLERANCE
+      && (next ? Math.abs(next.v - prev.v) <= ZERO_TOLERANCE : now - history[i].t < ZERO_CONFIRM_MS);
+    if (!glitch) out.push(...history.slice(i, end));
+    i = end - 1;
+  }
+  return out;
+}
 // Spend = sum of balance drops, so a top-up inside the window does not hide usage.
-function balanceTrend(history, now = Date.now(), windowMs = 7 * DAY) {
+function balanceTrend(rawHistory, now = Date.now(), windowMs = 7 * DAY) {
+  const history = cleanBalances(rawHistory, now);
   const start = now - windowMs;
   const before = history.filter((x) => x.t < start).pop();
   const inside = history.filter((x) => x.t >= start);
@@ -417,12 +436,16 @@ async function readKilo(config) {
     const remaining = Number(raw.balance ?? raw.credits ?? raw.remaining ?? raw.data?.balance);
     if (!Number.isFinite(remaining)) throw new Error('balance missing from profile');
     recordBalance('kilo', remaining);
-    return { id: 'kilo', name: 'Kilo Code', kind: 'balance', remaining, unit: raw.currency || 'USD', fetchedAt: Date.now(), trend: balanceTrend(readHistory('kilo')) };
+    const history = readHistory('kilo'); const good = cleanBalances(history).pop();
+    const unconfirmed = remaining === 0 && good && good.v !== 0;
+    return { id: 'kilo', name: 'Kilo Code', kind: 'balance', remaining: unconfirmed ? good.v : remaining, unit: raw.currency || 'USD',
+      fetchedAt: unconfirmed ? good.t : Date.now(), ...(unconfirmed && { detail: 'last balance; Kilo just reported $0, rechecking' }),
+      trend: balanceTrend(history) };
   } catch (error) {
     if (manual) return manual;
     const reason = kiloError(error);
     // Keep the last recorded balance on screen, clearly marked stale, instead of a blank card.
-    const history = readHistory('kilo'); const last = history[history.length - 1];
+    const history = cleanBalances(readHistory('kilo')); const last = history[history.length - 1];
     if (!last) return unavailable('kilo', 'Kilo Code', 'balance', reason);
     return { id: 'kilo', name: 'Kilo Code', kind: 'balance', remaining: last.v, unit: 'USD', fetchedAt: last.t, detail: 'last recorded balance',
       warning: reason, trend: balanceTrend(history, last.t) };
@@ -620,4 +643,4 @@ if (require.main === module) {
   setInterval(checkPrewarm, 15_000).unref();
   monitors.startSampling();
 }
-module.exports = { quotaWindow, quotaProvider, readCodex, usage, server, balanceTrend, quotaTrend, kiloError, claudePrepaidBalance, applyClaudeUsage };
+module.exports = { quotaWindow, quotaProvider, readCodex, usage, server, balanceTrend, cleanBalances, quotaTrend, kiloError, claudePrepaidBalance, applyClaudeUsage };

@@ -19,6 +19,20 @@ const t = balanceTrend([{ t: 2 * D, v: 100 }, { t: 4 * D, v: 90 }, { t: 6 * D, v
 assert.strictEqual(t.startValue, 100); assert.strictEqual(t.spent, 25); assert.strictEqual(t.added, 30);
 assert.strictEqual(t.spentPercent, 25); assert.strictEqual(t.since, 3 * D);
 assert.strictEqual(balanceTrend([{ t: now, v: 5 }], now).spent, null);
+{
+  const { cleanBalances } = require('./server');
+  const M = 60000, run = (...v) => v.map((x, i) => ({ t: now - (v.length - 1 - i) * M, v: x }));
+  // A momentary 0 that returns to the old balance is a bad reading, not spend plus a top-up.
+  const g = balanceTrend(run(100, 0, 100, 0, 0, 99), now);
+  assert.strictEqual(g.spent, 1); assert.strictEqual(g.added, 0);
+  // Running out and topping up by a different amount is real.
+  const real = balanceTrend(run(10, 0, 50), now);
+  assert.strictEqual(real.spent, 10); assert.strictEqual(real.added, 50);
+  assert.strictEqual(balanceTrend(run(1, 0, 1), now).spent, 1);
+  // A new 0 is held back until it has lasted 15 minutes.
+  assert.strictEqual(cleanBalances(run(100, 0), now).length, 1);
+  assert.strictEqual(cleanBalances(run(100, 0), now + 15 * M).length, 2);
+}
 console.log('trend tests passed');
 const { quotaTrend, kiloError } = require('./server');
 {
