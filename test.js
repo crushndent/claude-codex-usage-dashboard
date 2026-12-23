@@ -9,7 +9,7 @@ const p = quotaProvider('agy', 'agy', { rate_limits: { five_hour: { used_percent
 assert.strictEqual(p.five.remainingPercent, 75);
 assert.strictEqual(p.weekly.remainingPercent, 30);
 const dashboard = fs.readFileSync(path.join(__dirname, 'dashboard.html'), 'utf8');
-assert.doesNotMatch(dashboard, /prewarm/i);
+assert.match(dashboard, /data-tab="prewarm">Pre-warm/);
 assert.match(dashboard, /time left/);
 assert.doesNotMatch(dashboard, /hindsight/i);
 console.log('tests passed');
@@ -34,3 +34,88 @@ const { quotaTrend, kiloError } = require('./server');
   assert.match(kiloError({ message: 'Command failed\nYour Kilo login has expired or was revoked.' }), /kilo auth login/);
   console.log('quota trend tests passed');
 }
+
+const { claudePrepaidBalance, applyClaudeUsage } = require('./server');
+{
+  assert.deepStrictEqual(claudePrepaidBalance({ amount: 1521, currency: 'USD', balance: { money: null } }),
+    { remaining: 15.21, currency: 'USD', nextExpiresAt: null });
+  assert.deepStrictEqual(claudePrepaidBalance({
+    amount: 710,
+    balance: { money: { amount_minor: 0, currency: 'EUR', exponent: 2 } },
+    next_expires_at: '2026-12-31T00:00:00Z',
+  }), { remaining: 0, currency: 'EUR', nextExpiresAt: Date.parse('2026-12-31T00:00:00Z') });
+  assert.strictEqual(claudePrepaidBalance({ amount: null }), null);
+  assert.strictEqual(claudePrepaidBalance({ amount: '' }), null);
+
+  const enabled = {};
+  applyClaudeUsage(enabled, { extra_usage: { is_enabled: true, monthly_limit: 5000, used_credits: 725 } });
+  assert.strictEqual(enabled.extraUsage.remaining, 42.75);
+  const uncapped = {};
+  applyClaudeUsage(uncapped, { extra_usage: { is_enabled: true, monthly_limit: null, used_credits: 725 } });
+  assert.strictEqual(uncapped.extraUsage.remaining, null);
+  const disabled = {};
+  applyClaudeUsage(disabled, { extra_usage: { is_enabled: false, monthly_limit: 5000, used_credits: 725 } });
+  assert.strictEqual(disabled.extraUsage.remaining, null);
+  assert.match(dashboard, /href="\/hr\/claude\/dashboard"/);
+  console.log('Anthropic credit tests passed');
+}
+
+async function testPrewarm() {
+  const { prewarmScheduler } = require('./prewarm');
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'llm-fuel-test-'));
+  const file = path.join(tmp, 'prewarm.json');
+  const accounts = () => [
+    { key: 'claude-test', tool: 'claude', defaults: { day: null, time: '05:45' } },
+    { key: 'codex-test', tool: 'codex', defaults: { day: 1, time: '06:00' } },
+  ];
+  const local = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute);
+  const attempts = [];
+  const start = () => prewarmScheduler({ file, accounts, run: async (account) => {
+    attempts.push(account.key);
+    if (account.tool === 'codex') throw new Error('Provider unavailable');
+  } });
+  try {
+    let scheduler = start();
+    assert(scheduler.view().schedules.every(({ enabled }) => !enabled));
+    await scheduler.tick(local(7, 5, 45));
+    assert.deepStrictEqual(attempts, []);
+
+    const claude = { id: 'claude-test', enabled: true, time: '05:45' };
+    const codex = { id: 'codex-test', enabled: true, day: 1, time: '06:00' };
+    assert.throws(() => scheduler.update({ ...codex, day: -1 }), RangeError);
+    assert.throws(() => scheduler.update({ ...claude, time: '25:00' }), RangeError);
+    scheduler.update(claude, local(7, 5, 46));
+    await scheduler.tick(local(7, 5, 47));
+    assert.deepStrictEqual(attempts, [], 'enabling just after the time does not run a past occurrence');
+    scheduler.update(codex, local(7, 5, 50));
+    await scheduler.tick(local(7, 6, 5));
+    assert.deepStrictEqual(attempts, [], 'a missed occurrence does not run hours or days late');
+    const when = local(14, 6, 1);
+    await Promise.all([scheduler.tick(when), scheduler.tick(when)]);
+    assert.deepStrictEqual(attempts, ['codex-test']);
+    scheduler = start();
+    await scheduler.tick(local(14, 6, 2));
+    assert.deepStrictEqual(attempts, ['codex-test'], 'restart does not repeat a failed request');
+    const weekly = scheduler.view(when).schedules[1];
+    assert.strictEqual(weekly.nextAt, local(21, 6).getTime());
+    assert.strictEqual(weekly.last.message, 'Provider unavailable');
+
+    await scheduler.tick(local(15, 5, 46));
+    assert.deepStrictEqual(attempts, ['codex-test', 'claude-test']);
+    assert.strictEqual(scheduler.view().schedules[0].last.status, 'succeeded');
+    scheduler.update({ ...claude, time: '06:00' }, local(15, 5, 47));
+    await scheduler.tick(local(15, 6));
+    assert.strictEqual(attempts.length, 2, 'editing a time does not repeat a run already made that day');
+    scheduler.update({ ...claude, enabled: false }, local(15, 6, 1));
+    await scheduler.tick(local(16, 6));
+    assert.strictEqual(attempts.length, 2);
+    console.log('pre-warm tests passed');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+testPrewarm().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

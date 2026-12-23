@@ -10,7 +10,7 @@
 .pace{display:flex;justify-content:space-between;gap:6px;font-size:clamp(11px,3.4cqi,14px);color:var(--muted);margin-top:6px}.bar.time{height:4px;margin-top:3px}.bar.time i{background:#8995ae}.stale{color:var(--warn);font-size:clamp(12px,3.5cqi,14px);margin-top:6px}.models{color:var(--muted);font-size:clamp(10px,3cqi,12px);line-height:1.25;margin-top:5px}.dim{opacity:.45}
 .trend{margin-top:10px}.spark{display:block;width:100%;height:44px;margin-top:4px;background:rgba(255,255,255,.02);border-bottom:1px solid var(--line)}.spark-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:2px}
 
-.tabs{display:flex;gap:4px;flex-wrap:wrap}.tabs button{background:transparent;border-color:transparent;color:var(--muted);padding:7px 12px}.tabs button.on{background:#202b45;border-color:var(--line);color:var(--text)}header{gap:12px}header p{flex:1;text-align:right}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}.tabs button{background:transparent;border-color:transparent;color:var(--muted);padding:7px 12px}.tabs a{padding:7px 12px;border:1px solid transparent;border-radius:10px;text-decoration:none}.tabs a:hover,.tabs a:focus-visible{background:#202b45;border-color:var(--line)}.tabs button.on{background:#202b45;border-color:var(--line);color:var(--text)}header{gap:12px}header p{flex:1;text-align:right}
 body:not([data-tab=fuel]) main{height:auto;min-height:100vh}.view{display:none}body[data-tab=fuel] .grid{display:grid}body[data-tab=activity] [data-view=activity],body[data-tab=local] [data-view=local]{display:grid}body[data-tab=headroom] [data-view=headroom]{display:flex}
 .panels{grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;align-items:start}.panel{background:linear-gradient(145deg,#172139,var(--panel));border:1px solid var(--line);border-radius:14px;padding:16px}.panel.wide{grid-column:1/-1}.panel h2{margin:0 0 10px;font-size:19px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}.panel h2 small{font-size:12px;color:var(--muted);font-weight:400}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:10px}.kpi .label{font-size:11px}.kpi .v{font-size:26px;font-weight:800;margin-top:2px}.kpi .s{font-size:12px;color:var(--muted)}
@@ -19,22 +19,169 @@ table.t{width:100%;border-collapse:collapse;font-size:13px}.t th{color:var(--mut
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}.ok{background:var(--good)}.down{background:var(--bad)}.deg{background:var(--warn)}
 .hours{display:flex;align-items:end;gap:2px;height:46px;margin-top:6px}.hours i{flex:1;background:#3d6fd1;border-radius:2px 2px 0 0;min-height:1px}.chart-sub{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
 .hrview{flex-direction:column;gap:8px;flex:1;min-height:calc(100vh - 90px)}.bar2{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.bar2.range{margin:4px 0 10px}.bar2 button{padding:4px 10px;font-size:12px}.bar2 button.on{background:#202b45;border-color:#3d6fd1}.hrview iframe{flex:1;width:100%;border:1px solid var(--line);border-radius:12px;background:#fff;min-height:calc(100vh - 140px)}.muted{color:var(--muted)}a{color:#8fb4ff}
-</style></head><body><aside class="titlebar"><h1>LLM Fuel</h1></aside><main><header><nav class="tabs" id="tabs"><button data-tab="fuel">Fuel</button><button data-tab="activity">Activity</button><button data-tab="local">Local LLM</button><button data-tab="headroom">Headroom</button></nav><p id="subtitle">Remaining capacity across your coding agents</p><button id="refresh">Refresh</button></header><div class="grid view" id="grid" data-view="fuel"></div><div class="view panels" data-view="activity" id="v-activity"></div><div class="view panels" data-view="local" id="v-local"></div><div class="view hrview" data-view="headroom" id="v-headroom"></div><div class="foot" id="foot">Loading…</div></main>
+
+body[data-tab=prewarm] [data-view=prewarm]{display:block;max-width:780px}
+.prewarm-form{display:flex;align-items:end;gap:12px;flex-wrap:wrap;padding:14px 0;border-top:1px solid var(--line)}
+.prewarm-form h3{width:100%;margin:0;font-size:16px}
+.prewarm-form label{display:grid;gap:5px;font-size:13px}
+.prewarm-form .prewarm-toggle{display:flex;align-items:center;gap:6px;align-self:center}
+.prewarm-form select,.prewarm-form input[type=time]{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px;color-scheme:dark}
+.prewarm-form p{width:100%;margin:0;font-size:13px}
+.account-link{display:inline-block;margin-top:6px;font-size:13px}
+</style></head><body><aside class="titlebar"><h1>LLM Fuel</h1></aside><main><header><nav class="tabs" id="tabs"><button data-tab="fuel">Fuel</button><button data-tab="activity">Activity</button><button data-tab="local">Local LLM</button><button data-tab="prewarm">Pre-warm</button><button data-tab="headroom">Headroom</button><a href="/hr/claude/dashboard" target="_blank" rel="noopener">Open Headroom ↗</a></nav><p id="subtitle">Remaining capacity across your coding agents</p><button id="refresh">Refresh</button></header><div class="grid view" id="grid" data-view="fuel"></div><div class="view panels" data-view="activity" id="v-activity"></div><div class="view panels" data-view="local" id="v-local"></div><div class="view hrview" data-view="headroom" id="v-headroom"></div><section class="view panel" data-view="prewarm" id="v-prewarm">
+<h2>Pre-warm schedules</h2>
+<p class="detail" id="prewarm-timezone"></p>
+<p class="detail">An enabled schedule sends one short request while LLM Fuel is running. The provider starts a new usage window when eligible. A window that’s already active keeps its reset time.</p>
+<div id="prewarm-forms"></div>
+</section><div class="foot" id="foot">Loading…</div></main>
 <script>
 const grid=document.querySelector('#grid'),foot=document.querySelector('#foot');
 const ORDER_KEY='llm-fuel-card-order-v1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const age=t=>{if(!t)return'no data';const m=Math.max(0,Math.floor((Date.now()-t)/60000));return m<120?m+'m old':m<2880?Math.floor(m/60)+'h old':Math.floor(m/1440)+'d old'};
-const reset=t=>{if(!t)return'reset unknown';const moreThanDay=t-Date.now()>86400000;return'resets '+new Intl.DateTimeFormat('en-US',moreThanDay?{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}:{hour:'numeric',minute:'2-digit'}).format(new Date(t))};
-const HOUR=3600000,DEFAULT_WINDOW={'5 hour':5*HOUR,'Weekly':7*24*HOUR};
+const MINUTE=60000,HOUR=60*MINUTE,DAY=24*HOUR,DEFAULT_WINDOW={'5 hour':5*HOUR,'Weekly':7*DAY};
+function resetTime(resetAt, now = Date.now()) {
+  const options = { hour: 'numeric', minute: '2-digit' };
+  if (resetAt - now > DAY) Object.assign(options, { weekday: 'short', month: 'short', day: 'numeric' });
+  return new Intl.DateTimeFormat('en-US', options).format(new Date(resetAt));
+}
+function quotaReset(resetAt, now) {
+  if (!resetAt) return 'reset unknown';
+  const minutesLeft = Math.floor((resetAt - now) / MINUTE);
+  const days = Math.floor(minutesLeft / (24 * 60));
+  const hours = Math.floor(minutesLeft / 60) % 24;
+  const minutes = minutesLeft % 60;
+  const duration = [days && `${days}d`, hours && `${hours}h`, minutes && `${minutes}m`].filter(Boolean).join(' ');
+  return `<strong>Resets in ${duration || '&lt;1m'}</strong> · ${resetTime(resetAt, now)}`;
+}
 const windowLabel=(label,ms)=>!ms?label:ms%(24*HOUR)===0?(ms===7*24*HOUR?'Weekly':ms/(24*HOUR)+' day'):ms/HOUR+' hour';
 function pace(w,ms){if(!ms||!w.resetAt)return'';const timeLeft=Math.max(0,Math.min(100,(w.resetAt-Date.now())/ms*100)),diff=w.remainingPercent-timeLeft,color=diff>=0?'var(--good)':diff>=-10?'var(--warn)':'var(--bad)';return `<div class="pace"><span>time left ${Math.round(timeLeft)}%</span><strong style="color:${color}">${diff>=0?'+':''}${Math.round(diff)} ${diff>=0?'ahead':'behind'}</strong></div><div class="bar time"><i style="width:${timeLeft}%"></i></div>`}
 function qspark(points,from,to){if(!points||points.length<2)return'';const W=200,H=28,X=t=>((Math.max(t,from)-from)/(to-from)*W).toFixed(1),Y=v=>(H-2-v/100*(H-4)).toFixed(1);const d=points.map((p,i)=>(i?'L':'M')+X(p[0])+','+Y(p[1])).join('');return `<svg class="spark" style="height:28px" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="remaining over time"><path d="${d}" fill="none" stroke="#8fb4ff" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`}
-function decline(w,label){const t=w.trend;if(!t)return'';const look=t.lookbackMs>=86400000?'24h':Math.round(t.lookbackMs/HOUR)+'h',now=Date.now(),weekly=t.lookbackMs>=86400000;const chart=qspark(t.points,now-(weekly?7*86400000:5*HOUR),now);if(!Number.isFinite(t.perHour))return `<div class="pace"><span>decline</span><strong>collecting…</strong></div>${chart}`;const rate=weekly?`−${(t.perHour*24).toFixed(1)}%/day`:`−${t.perHour.toFixed(1)}%/h`;let proj='';if(t.perHour<0.05)proj='<span style="color:var(--good)">flat</span>';else if(t.emptyAt){const when=new Intl.DateTimeFormat('en-US',t.emptyAt-now>86400000?{weekday:'short',hour:'numeric',minute:'2-digit'}:{hour:'numeric',minute:'2-digit'}).format(new Date(t.emptyAt));proj=t.beforeReset?`<span style="color:var(--bad)">empty ~${when}, before reset</span>`:`<span style="color:var(--good)">lasts to reset</span>`}return `<div class="pace" title="Average decline over the last ${look} since the last refill"><span>decline (${look})</span><strong>${rate}</strong></div>${proj?`<div class="pace"><span>at this rate</span><strong>${proj}</strong></div>`:''}${chart}`}
-function metric(label,w,models){if(!w)return `<div><div class="label">${label}</div><div class="value">—</div><div class="reset">not exposed</div></div>`;const ms=w.windowMs||DEFAULT_WINDOW[label],n=Math.round(w.remainingPercent),color=n<20?'var(--bad)':n<=50?'var(--warn)':'var(--good)',passed=w.resetAt&&w.resetAt<Date.now();const list=models?.length?`<div class="models">${models.map(esc).join(', ')}</div>`:'';if(passed)return `<div><div class="label">${esc(label)}</div><div class="value dim">${n}%</div><div class="bar dim"><i style="width:${n}%;background:${color}"></i></div><div class="reset" style="color:var(--warn)">reset ${new Date(w.resetAt).toLocaleDateString([],{month:'short',day:'numeric'})} has passed, probably refilled</div>${list}</div>`;return `<div><div class="label">${esc(windowLabel(label,w.windowMs))}</div><div class="value" style="color:${color}">${n}%</div><div class="bar"><i style="width:${n}%;background:${color}"></i></div>${pace(w,ms)}${decline(w,label)}<div class="reset">${reset(w.resetAt)}</div>${list}</div>`}
+function decline(w, now) {
+  const t = w.trend;
+  if (!t) return '';
+  if (!Number.isFinite(t.perHour)) return '<div class="pace"><span>decline</span><strong>collecting…</strong></div>';
+
+  const weekly = t.lookbackMs >= DAY;
+  const look = weekly ? '24h' : Math.round(t.lookbackMs / HOUR) + 'h';
+  const rate = weekly ? `−${(t.perHour * 24).toFixed(1)}%/day` : `−${t.perHour.toFixed(1)}%/h`;
+  let projection = '';
+  if (t.perHour < 0.05) {
+    projection = '<span style="color:var(--good)">flat</span>';
+  } else if (t.emptyAt) {
+    const options = { hour: 'numeric', minute: '2-digit' };
+    if (t.emptyAt - now > DAY) options.weekday = 'short';
+    const when = new Intl.DateTimeFormat('en-US', options).format(new Date(t.emptyAt));
+    if (t.beforeReset) projection = `<span style="color:var(--bad)">empty ~${when}, before reset</span>`;
+    else if (t.beforeReset === false) projection = '<span style="color:var(--good)">lasts to reset</span>';
+    else projection = `empty ~${when}`;
+  }
+  return `<div class="pace" title="Average decline over the last ${look} since the last refill"><span>decline (${look})</span><strong>${rate}</strong></div>${projection ? `<div class="pace"><span>at this rate</span><strong>${projection}</strong></div>` : ''}`;
+}
+function metric(label, w, models) {
+  if (!w) return `<div><div class="label">${label}</div><div class="value">—</div><div class="reset">not exposed</div></div>`;
+
+  const now = Date.now();
+  const ms = w.windowMs || DEFAULT_WINDOW[label];
+  const n = Math.round(w.remainingPercent);
+  const color = n < 20 ? 'var(--bad)' : n <= 50 ? 'var(--warn)' : 'var(--good)';
+  const list = models?.length ? `<div class="models">${models.map(esc).join(', ')}</div>` : '';
+  if (w.resetAt && w.resetAt <= now) {
+    const date = new Date(w.resetAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return `<div><div class="label">${esc(label)}</div><div class="value dim">${n}%</div><div class="bar dim"><i style="width:${n}%;background:${color}"></i></div><div class="reset" style="color:var(--warn)">reset ${date} has passed, probably refilled</div>${list}</div>`;
+  }
+
+  const chartMs = w.trend?.lookbackMs >= DAY ? 7 * DAY : 5 * HOUR;
+  const chart = qspark(w.trend?.points, now - chartMs, now);
+  return `<div><div class="label">${esc(windowLabel(label, w.windowMs))}</div><div class="value" style="color:${color}">${n}%</div><div class="bar"><i style="width:${n}%;background:${color}"></i></div>${pace(w, ms)}${decline(w, now)}<div class="reset">${quotaReset(w.resetAt, now)}</div>${chart}${list}</div>`;
+}
 function spark(points,from,to){const vs=points.map(x=>x[1]),lo=Math.min(...vs),hi=Math.max(...vs),span=hi-lo||1,W=200,H=44;const X=t=>((t-from)/(to-from)*W).toFixed(1),Y=v=>(H-3-(v-lo)/span*(H-6)).toFixed(1);let d='';points.forEach((x,i)=>{const t=Math.max(x[0],from);d+=i?`H${X(t)}V${Y(x[1])}`:`M${X(t)},${Y(x[1])}`});d+=`H${W}`;return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="7 day balance"><path d="${d}" fill="none" stroke="var(--good)" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg><div class="spark-axis"><span>$${hi.toFixed(2)}</span><span>$${lo.toFixed(2)}</span></div>`}
 function trend(t){if(!t)return'';const now=Date.now(),from=now-t.windowMs;if(!Number.isFinite(t.spent))return `<div class="trend"><div class="label">7 day trend</div><div class="reset">collecting balance history${t.since?' since '+new Date(t.since).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''}…</div></div>`;const days=t.coveredMs/86400000,partial=days<6.95,pct=t.spentPercent,color=pct>=30?'var(--bad)':pct>=10?'var(--warn)':'var(--good)';const fmtDays=d=>d<1?Math.round(d*24)+'h':d.toFixed(1)+'d';return `<div class="trend"><div class="label">${partial?'Last '+fmtDays(days)+' (of 7d)':'Last 7 days'}</div>${spark(t.points,from,now)}<div class="pace"><span>spent</span><strong style="color:${color}">−$${t.spent.toFixed(2)} · ${pct.toFixed(1)}%</strong></div><div class="pace"><span>burn</span><strong>${Number.isFinite(t.perDay)?`$${t.perDay.toFixed(2)}/day${t.daysLeft?' · ~'+Math.round(t.daysLeft)+'d left':''}`:'needs 1h of data'}</strong></div>${t.added>0.005?`<div class="reset">+$${t.added.toFixed(2)} topped up in window</div>`:''}</div>`}
-function card(p){let body;if(p.status==='unavailable')body=`<div class="unavailable">No live balance</div><div class="detail">${esc(p.detail)}</div>`;else if(p.kind==='pools'){body=`<div class="metrics">${p.pools.slice(0,4).map(x=>metric(x.name,x,x.models)).join('')}</div>`;if(p.promptCredits)body+=`<div class="detail" style="margin-top:9px">Prompt credits · <strong>${p.promptCredits.remaining.toLocaleString()}</strong>${Number.isFinite(p.promptCredits.monthly)?` of ${p.promptCredits.monthly.toLocaleString()}`:''}</div>`;if(p.fetchedAt&&Date.now()-p.fetchedAt>3600000)body=`<div class="stale">Snapshot from ${new Date(p.fetchedAt).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}. Open Antigravity to refresh it.</div>`+body;if(p.aiCredits?.length)body+=`<div class="detail">AI credits · ${p.aiCredits.map(x=>`${esc(x.type)}: <strong>${x.amount.toLocaleString()}</strong>`).join(' · ')}</div>`}else if(p.kind==='quota'){let overage='';if(p.extraUsage){const state=p.extraUsage.enabled?'ON':'OFF';const amount=Number.isFinite(p.extraUsage.remaining)?` · <strong>$${p.extraUsage.remaining.toFixed(2)} remaining</strong>${Number.isFinite(p.extraUsage.monthlyLimit)?` of $${p.extraUsage.monthlyLimit.toFixed(2)} · $${p.extraUsage.used.toFixed(2)} used`:''}`:' · balance not reported while off';overage=`<div class="detail" style="margin-top:11px">Extra Usage <strong>${state}</strong>${amount}${p.extraUsage.disabledReason?' · '+esc(p.extraUsage.disabledReason):''}</div>`;if(Number.isFinite(p.creditBalance))overage+=`<div class="detail">Credit balance · <strong>$${p.creditBalance.toFixed(2)}</strong></div>`;(p.creditPools||[]).forEach(c=>{overage+=`<div class="detail">Credit grant · <strong>$${c.remaining.toFixed(2)} left</strong> of $${c.limit.toFixed(2)}${c.resetAt?' · '+reset(c.resetAt).replace('resets','expires'):''}${c.locked?' · '+esc(c.locked):''}</div>`})}else if(p.extraCredits){const state=p.extraCredits.enabled?'ON':'OFF',amount=Number.isFinite(p.extraCredits.balance)?`$${p.extraCredits.balance.toFixed(2)}`:'unavailable';overage=`<div class="detail" style="margin-top:11px">Extra credits <strong>${state}</strong> · <strong>${amount} remaining</strong>${p.extraCredits.limitReached?' · limit reached':''}</div>`}else if(Number.isFinite(p.overageRemaining))overage=`<div class="detail" style="margin-top:11px">Overage credits remaining · <strong>$${p.overageRemaining.toFixed(2)}</strong></div>`;const fiveIsWeekly=p.five?.windowMs>=24*HOUR&&!p.weekly;body=`<div class="metrics">${metric('5 hour',p.five)}${fiveIsWeekly?'':metric('Weekly',p.weekly)}</div>${overage}`}else body=`<div class="balance">${p.unit==='USD'?'$':''}${Number(p.remaining).toLocaleString(undefined,{maximumFractionDigits:2})}${p.unit==='USD'?'':' '+esc(p.unit)}</div><div class="detail">remaining ${p.detail?'· '+esc(p.detail):''}</div>${trend(p.trend)}`;const warning=p.warning?`<div class="detail" style="margin-top:8px;color:var(--warn)">${esc(p.warning)}</div>`:'';return `<section class="card" draggable="true" data-card-id="${esc(p.id)}"><div class="top"><div><div class="name">${esc(p.name)}</div>${p.account?`<div class="account">${esc(p.account)}</div>`:''}</div><div><span class="badge">${p.kind==='quota'||p.kind==='pools'?'quota':'credits'}</span> <span class="age">${age(p.fetchedAt)}</span></div></div>${body}${warning}</section>`}
+function formatCredits(amount, currency) {
+  try {
+    return esc(new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount));
+  } catch {
+    return esc(amount.toFixed(2) + ' ' + (currency || ''));
+  }
+}
+
+function claudeCredits(p) {
+  const credits = p.usageCredits;
+  const extra = p.extraUsage;
+  const amount = Number.isFinite(credits?.remaining) ? formatCredits(credits.remaining, credits.currency) : 'Unavailable';
+  let result = `<div class="detail" style="margin-top:11px">Usage credits · <strong>${amount}</strong>`;
+  if (credits?.source) result += ` · ${esc(credits.source)}`;
+  if (credits?.nextExpiresAt) result += ` · next expiry ${new Date(credits.nextExpiresAt).toLocaleDateString()}`;
+  result += '</div>';
+  if (extra) {
+    result += `<div class="detail">Extra Usage <strong>${extra.enabled ? 'ON' : 'OFF'}</strong>`;
+    if (Number.isFinite(extra.remaining)) {
+      result += ` · ${formatCredits(extra.remaining, extra.currency)} left under monthly cap of ${formatCredits(extra.monthlyLimit, extra.currency)}`;
+    }
+    if (extra.disabledReason) result += ' · ' + esc(extra.disabledReason);
+    result += '</div>';
+  }
+  for (const grant of p.creditPools || []) {
+    const expires = grant.resetAt ? ` · expires ${resetTime(grant.resetAt)}` : '';
+    const locked = grant.locked ? ' · ' + esc(grant.locked) : '';
+    result += `<div class="detail">Credit grant · <strong>${formatCredits(grant.remaining, 'USD')} left</strong> of ${formatCredits(grant.limit, 'USD')}${expires}${locked}</div>`;
+  }
+  return result;
+}
+
+const accountLinks = {
+  claude: ['Claude usage & credits', 'https://claude.ai/settings/usage'],
+  codex: ['Codex usage & credits', 'https://chatgpt.com/codex/settings/usage'],
+  anthropicApi: ['Claude Console billing', 'https://platform.claude.com/spending/billing'],
+  kilo: ['Kilo account', 'https://app.kilo.ai/'],
+  openrouter: ['OpenRouter credits', 'https://openrouter.ai/settings/credits'],
+  agy: ['Google AI credits', 'https://one.google.com/ai/credits'],
+};
+
+function card(p) {
+  let body;
+  if (p.kind === 'quota' && (p.status !== 'unavailable' || p.id.startsWith('claude-'))) {
+    const fiveIsWeekly = p.five?.windowMs >= 24 * HOUR && !p.weekly;
+    body = `<div class="metrics">${metric('5 hour', p.five)}${fiveIsWeekly ? '' : metric('Weekly', p.weekly)}</div>`;
+    if (p.id.startsWith('claude-')) {
+      body += claudeCredits(p);
+      if (p.status === 'unavailable') body += `<div class="detail">${esc(p.detail)}</div>`;
+    } else if (p.extraCredits) {
+      const amount = Number.isFinite(p.extraCredits.balance) ? formatCredits(p.extraCredits.balance, 'USD') : 'unavailable';
+      body += `<div class="detail" style="margin-top:11px">Extra credits <strong>${p.extraCredits.enabled ? 'ON' : 'OFF'}</strong> · <strong>${amount} remaining</strong>${p.extraCredits.limitReached ? ' · limit reached' : ''}</div>`;
+    } else if (Number.isFinite(p.overageRemaining)) {
+      body += `<div class="detail" style="margin-top:11px">Overage credits remaining · <strong>${formatCredits(p.overageRemaining, 'USD')}</strong></div>`;
+    }
+  } else if (p.status === 'unavailable') {
+    body = `<div class="unavailable">${p.id === 'anthropicApi' ? 'Balance unavailable' : 'No live balance'}</div><div class="detail">${esc(p.detail)}</div>`;
+  } else if (p.kind === 'pools') {
+    body = `<div class="metrics">${p.pools.slice(0, 4).map(x => metric(x.name, x, x.models)).join('')}</div>`;
+    if (p.promptCredits) {
+      const monthly = Number.isFinite(p.promptCredits.monthly) ? ' of ' + p.promptCredits.monthly.toLocaleString() : '';
+      body += `<div class="detail" style="margin-top:9px">Prompt credits · <strong>${p.promptCredits.remaining.toLocaleString()}</strong>${monthly}</div>`;
+    }
+    if (p.fetchedAt && Date.now() - p.fetchedAt > HOUR) {
+      const date = new Date(p.fetchedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      body = `<div class="stale">Snapshot from ${date}. Open Antigravity to refresh it.</div>` + body;
+    }
+    if (p.aiCredits?.length) {
+      const credits = p.aiCredits.map(x => `${esc(x.type)}: <strong>${x.amount.toLocaleString()}</strong>`);
+      body += `<div class="detail">AI credits · ${credits.join(' · ')}</div>`;
+    }
+  } else {
+    const balance = p.unit === 'USD' || p.id === 'anthropicApi'
+      ? formatCredits(p.remaining, p.unit)
+      : Number(p.remaining).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' ' + esc(p.unit);
+    body = `<div class="balance">${balance}</div><div class="detail">remaining ${p.detail ? '· ' + esc(p.detail) : ''}</div>${trend(p.trend)}`;
+  }
+  const destination = accountLinks[p.id.split('-')[0]];
+  const link = destination ? `<a class="account-link" href="${destination[1]}" target="_blank" rel="noopener" draggable="false">${esc(destination[0])} ↗</a>` : '';
+  const warning = p.warning ? `<div class="detail" style="margin-top:8px;color:var(--warn)">${esc(p.warning)}</div>` : '';
+  const timestamp = p.fetchedAt || p.id !== 'anthropicApi' ? ` <span class="age">${age(p.fetchedAt)}</span>` : '';
+  const account = p.account ? `<div class="account">${esc(p.account)}</div>` : '';
+  const badge = p.kind === 'quota' || p.kind === 'pools' ? 'quota' : 'credits';
+  return `<section class="card" draggable="true" data-card-id="${esc(p.id)}"><div class="top"><div><div class="name">${esc(p.name)}</div>${account}</div><div><span class="badge">${badge}</span>${timestamp}</div></div>${link}${body}${warning}</section>`;
+}
 function savedOrder(){try{const value=JSON.parse(localStorage.getItem(ORDER_KEY)||'[]');return Array.isArray(value)?value:[]}catch{return[]}}
 function ordered(providers){const order=savedOrder(),rank=new Map(order.map((id,i)=>[id,i]));return [...providers].sort((a,b)=>(rank.get(a.id)??1e6)-(rank.get(b.id)??1e6))}
 function saveOrder(){localStorage.setItem(ORDER_KEY,JSON.stringify([...grid.querySelectorAll('.card')].map(x=>x.dataset.cardId)))}
@@ -79,13 +226,82 @@ let hrInstance=localStorage.getItem('llm-fuel-hr')||'claude';
 function renderHeadroom(){const names=['claude','hermes'];const v=$('#v-headroom');if(v.dataset.inst===hrInstance)return;v.dataset.inst=hrInstance;v.innerHTML=`<div class="bar2">${names.map(n=>`<button data-hr="${n}" class="${n===hrInstance?'on':''}">${n}</button>`).join('')}<a href="/hr/${hrInstance}/dashboard" target="_blank" class="muted" style="margin-left:auto;font-size:12px">open in new tab</a></div><iframe src="/hr/${hrInstance}/dashboard" title="Headroom ${hrInstance}"></iframe>`}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-hr]');if(!b)return;e.preventDefault();hrInstance=b.dataset.hr;localStorage.setItem('llm-fuel-hr',hrInstance);$('#v-headroom').dataset.inst='';setTab('headroom')});
 
-const SUB={fuel:'Remaining capacity across your coding agents',activity:'Proxies, prompt caching, tool and MCP calls',local:'LM Studio throughput, prompt cache and GPU',headroom:'Headroom proxy dashboard (read-only)'};
+const SUB={fuel:'Remaining capacity across your coding agents',activity:'Proxies, prompt caching, tool and MCP calls',local:'LM Studio throughput, prompt cache and GPU',headroom:'Headroom proxy dashboard (read-only)',prewarm:'Claude five-hour and Codex weekly windows'};
 let localRange=localStorage.getItem('llm-fuel-range')||'24h';
 document.addEventListener('click',e=>{const b=e.target.closest('[data-range]');if(!b)return;localRange=b.dataset.range;localStorage.setItem('llm-fuel-range',localRange);loadTab()});
 const VIEW={activity:['/api/activity',renderActivity],local:[()=>'/api/local?range='+localRange,renderLocal]};
 let tab='fuel';
-async function loadTab(){clearTimeout(window.timer);if(tab==='fuel')return load();if(tab==='headroom'){renderHeadroom();foot.textContent='Headroom dashboard via read-only proxy';return}const [u,render]=VIEW[tab],url=typeof u==='function'?u():u;foot.textContent='Refreshing…';try{const d=await (await fetch(url,{cache:'no-store'})).json();if(d.error)throw new Error(d.error);render(d);foot.textContent='Last checked '+new Date(d.generatedAt).toLocaleString()}catch(e){foot.textContent='Refresh failed: '+e.message}window.timer=setTimeout(loadTab,tab==='local'?10000:20000)}
-function setTab(t){tab=VIEW[t]||t==='fuel'||t==='headroom'?t:'fuel';document.body.dataset.tab=tab;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));$('#subtitle').textContent=SUB[tab];if(location.hash.slice(1)!==tab)history.replaceState(null,'','#'+tab);loadTab()}
+async function loadTab(){clearTimeout(window.timer);if(tab==='fuel')return load();if(tab==='prewarm')return loadPrewarm();if(tab==='headroom'){renderHeadroom();foot.textContent='Headroom dashboard via read-only proxy';return}const [u,render]=VIEW[tab],url=typeof u==='function'?u():u;foot.textContent='Refreshing…';try{const d=await (await fetch(url,{cache:'no-store'})).json();if(d.error)throw new Error(d.error);render(d);foot.textContent='Last checked '+new Date(d.generatedAt).toLocaleString()}catch(e){foot.textContent='Refresh failed: '+e.message}window.timer=setTimeout(loadTab,tab==='local'?10000:20000)}
+async function prewarmRequest(options) {
+  const response = await fetch('/api/prewarm', { cache: 'no-store', ...options });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+function prewarmForm(schedule, timeZone) {
+  const form = document.createElement('form');
+  form.className = 'prewarm-form';
+  const weekly = schedule.tool === 'codex';
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  form.innerHTML = `<h3></h3>
+    <label class="prewarm-toggle"><input name="enabled" type="checkbox"> Enable</label>
+    ${weekly ? '<label>Day<select name="day">' + days.map((day, index) =>
+      `<option value="${index}">${day}</option>`).join('') + '</select></label>' : ''}
+    <label>${weekly ? 'Time' : 'Daily time'}<input name="time" type="time" required></label>
+    <button type="submit">Save</button>
+    <p class="detail" aria-live="polite"></p>`;
+  form.querySelector('h3').textContent = schedule.label;
+  const { enabled, time, day } = form.elements;
+  enabled.checked = schedule.enabled;
+  time.value = schedule.time;
+  if (weekly) day.value = schedule.day;
+  const button = form.querySelector('button');
+  const status = form.querySelector('p');
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone });
+  function show(saved, prefix = '') {
+    const result = saved.last && {
+      succeeded: 'Request completed',
+      failed: 'Request failed',
+      started: 'Request started, result pending or interrupted',
+    }[saved.last.status];
+    status.textContent = prefix + (saved.enabled ? 'Next attempt ' + date.format(saved.nextAt) : 'Disabled')
+      + (result ? ' · ' + result + ' ' + date.format(saved.last.at) : '')
+      + (saved.last?.message ? ' · ' + saved.last.message : '');
+  }
+  show(schedule);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      const data = await prewarmRequest({
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: schedule.id, enabled: enabled.checked, time: time.value, day: weekly ? Number(day.value) : null }),
+      });
+      show(data.schedules.find(({ id }) => id === schedule.id), 'Saved · ');
+    } catch (error) {
+      status.textContent = 'Save failed. ' + error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return form;
+}
+
+async function loadPrewarm() {
+  foot.textContent = 'Loading schedules…';
+  try {
+    const { timeZone, schedules } = await prewarmRequest();
+    if (tab !== 'prewarm') return;
+    $('#prewarm-timezone').textContent = 'Schedule time zone ' + timeZone;
+    $('#prewarm-forms').replaceChildren(...schedules.map((schedule) => prewarmForm(schedule, timeZone)));
+    foot.textContent = '';
+  } catch (error) {
+    if (tab === 'prewarm') foot.textContent = 'Could not load schedules. ' + error.message;
+  }
+}
+function setTab(t){tab=VIEW[t]||t==='fuel'||t==='headroom'||t==='prewarm'?t:'fuel';document.body.dataset.tab=tab;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));$('#subtitle').textContent=SUB[tab];if(location.hash.slice(1)!==tab)history.replaceState(null,'','#'+tab);loadTab()}
 $('#tabs').onclick=e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.tab)};
 document.querySelector('#refresh').onclick=()=>{if(tab==='headroom'){$('#v-headroom').dataset.inst=''}loadTab()};setTab(location.hash.slice(1)||'fuel');window.addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(h&&h!==tab)setTab(h)});
 </script></body></html>

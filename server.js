@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
+const { createHash } = require('crypto');
+const { prewarmScheduler } = require('./prewarm');
 
 const ROOT = __dirname;
 const HOST = process.env.HOST || '127.0.0.1';
@@ -49,12 +51,36 @@ function quotaProvider(id, name, raw, fetchedAt, account = null) {
 function unavailable(id, name, kind, detail, account = null) { return { id, name, account, kind, status: 'unavailable', detail }; }
 
 function accountId(tool, account, index) { return `${tool}-${String(account || index + 1).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`; }
+function quotaAccounts(config, tool) {
+  const entries = config?.accounts?.[tool];
+  if (Array.isArray(entries) && entries.length) return entries;
+  return tool === 'claude' ? [{ cache: paths.claude }] : [{ sessionsDir: paths.codex }];
+}
+
+function prewarmAccounts() {
+  const config = readJson(paths.config);
+  return ['claude', 'codex'].flatMap((tool) => quotaAccounts(config, tool).map((entry, index) => {
+    const authFile = tool === 'claude'
+      ? entry.credentials || path.join(path.dirname(entry.cache || paths.claude), '.credentials.json')
+      : entry.authFile || path.join(path.dirname(entry.sessionsDir || paths.codex), 'auth.json');
+    const cliHome = path.resolve(path.dirname(authFile));
+    const hash = createHash('sha256').update(path.resolve(authFile)).digest('hex').slice(0, 16);
+    const defaultTime = tool === 'claude' ? (index === 1 ? '08:15' : '05:45') : '06:00';
+    return { key: `${tool}-${hash}`, tool, label: entry.email || `${tool === 'claude' ? 'Claude' : 'Codex'} ${index + 1}`,
+      cliHome, authFile: path.resolve(authFile), defaults: { time: defaultTime, day: tool === 'claude' ? null : 1 } };
+  })).filter((entry, index, all) => all.findIndex((account) => account.key === entry.key) === index);
+}
+const prewarm = prewarmScheduler({ file: path.join(paths.history, 'prewarm.json'), accounts: prewarmAccounts });
 function readClaude(cachePath = paths.claude, account = null, index = 0, overageRemaining = null) {
   const raw = readJson(cachePath);
   const id = accountId('claude', account, index);
   const provider = raw ? quotaProvider(id, 'Claude', raw, raw.fetchedAt, account) : unavailable(id, 'Claude', 'quota', `Waiting for ${cachePath}`, account);
-  const balance = Number(overageRemaining);
-  if (overageRemaining !== null && overageRemaining !== '' && Number.isFinite(balance)) provider.overageRemaining = balance;
+  const balance = moneyNumber(overageRemaining);
+  if (balance !== null) {
+    provider.overageRemaining = balance;
+    provider.usageCredits = { remaining: balance, currency: 'USD', source: 'Manually reported' };
+    provider.creditBalance = balance;
+  }
   return provider;
 }
 
@@ -185,9 +211,12 @@ async function readAgyAccounts(config) {
 function configuredBalance(id, name, config) {
   const value = config?.providers?.[id];
   if (value == null) return null;
-  const remaining = Number(typeof value === 'object' ? value.remaining : value);
-  if (!Number.isFinite(remaining)) return null;
-  return { id, name, kind: 'balance', remaining, unit: value.unit || (id === 'openrouter' || id === 'kilo' ? 'USD' : 'tokens'), fetchedAt: Date.now(), detail: 'configured balance' };
+  const remaining = moneyNumber(typeof value === 'object' ? value.remaining : value);
+  if (remaining === null) return null;
+  const isAnthropic = id === 'anthropicApi';
+  return { id, name, kind: 'balance', remaining, unit: value.unit || 'USD',
+    fetchedAt: isAnthropic ? epoch(value.reportedAt) : Date.now(),
+    detail: isAnthropic ? 'Manually reported' : 'configured balance' };
 }
 function fetchJson(url, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -198,49 +227,95 @@ function fetchJson(url, headers = {}) {
     req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
   });
 }
+function moneyNumber(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function minorMoney(amount, currency, exponent = 2) {
+  const minor = moneyNumber(amount);
+  const places = moneyNumber(exponent);
+  if (minor === null || !Number.isInteger(places) || places < 0 || places > 6) return null;
+  return { remaining: minor / 10 ** places, currency: currency || 'USD' };
+}
+
+function claudePrepaidBalance(raw) {
+  const money = raw?.balance?.money;
+  const balance = minorMoney(money?.amount_minor, money?.currency || raw?.currency, money?.exponent ?? 2)
+    || minorMoney(raw?.amount, raw?.currency);
+  return balance && { ...balance, nextExpiresAt: epoch(raw.next_expires_at) };
+}
+
+async function readClaudePrepaidBalance(headers) {
+  const oauthUrl = 'https://api.anthropic.com/api/oauth';
+  const profile = await fetchJson(oauthUrl + '/profile', headers);
+  const org = profile.organization?.uuid;
+  if (typeof org !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(org)) return null;
+  return claudePrepaidBalance(await fetchJson(oauthUrl + '/organizations/' + org + '/prepaid/credits', headers));
+}
+
+function applyClaudeUsage(provider, raw) {
+  const extra = raw.extra_usage;
+  const spend = raw.spend;
+  const enabled = Boolean(extra?.is_enabled ?? spend?.enabled);
+  const currency = extra?.currency || spend?.limit?.currency || spend?.used?.currency || 'USD';
+  const places = extra?.decimal_places ?? spend?.limit?.exponent ?? 2;
+  const limit = minorMoney(extra?.monthly_limit, currency, places)
+    || minorMoney(spend?.limit?.amount_minor, currency, spend?.limit?.exponent ?? places);
+  const used = minorMoney(extra?.used_credits, currency, places)
+    || minorMoney(spend?.used?.amount_minor, currency, spend?.used?.exponent ?? places);
+  const remaining = enabled && limit && used ? Math.max(0, limit.remaining - used.remaining) : null;
+  provider.extraUsage = {
+    enabled, currency, disabledReason: extra?.disabled_reason || spend?.disabled_reason || null,
+    monthlyLimit: limit?.remaining ?? null, used: used?.remaining ?? null, remaining,
+  };
+  if (remaining !== null) provider.overageRemaining = remaining;
+
+  // Anthropic can include promotional limits under account-specific keys.
+  provider.creditPools = Object.entries(raw).flatMap(([key, value]) => {
+    const limit = moneyNumber(value?.limit_dollars);
+    const used = moneyNumber(value?.used_dollars);
+    if (limit === null || limit <= 0) return [];
+    const remaining = moneyNumber(value.remaining_dollars) ?? (used === null ? null : limit - used);
+    if (remaining === null) return [];
+    return [{ key, limit, used, remaining: Math.max(0, remaining), resetAt: epoch(value.resets_at), locked: value.locked_reason || null }];
+  });
+}
+
 async function readClaudeLive(entry, index) {
-  const fallback = readClaude(entry.cache, entry.email, index, entry.overageRemaining);
-  const credentials = entry.credentials || path.join(path.dirname(entry.cache), '.credentials.json');
+  const cachePath = entry.cache || paths.claude;
+  const fallback = readClaude(cachePath, entry.email, index, entry.overageRemaining);
+  const credentials = entry.credentials || path.join(path.dirname(cachePath), '.credentials.json');
   const token = readJson(credentials)?.claudeAiOauth?.accessToken;
   if (!token) return fallback;
-  try {
-    const raw = await fetchJson('https://api.anthropic.com/api/oauth/usage', {
-      Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'claude-code/2.1.206',
-    });
-    const provider = quotaProvider(accountId('claude', entry.email, index), 'Claude', raw, Date.now(), entry.email);
-    const extra = raw.extra_usage;
-    provider.extraUsage = {
-      enabled: Boolean(extra?.is_enabled),
-      currency: extra?.currency || 'USD',
-      disabledReason: extra?.disabled_reason || null,
-      monthlyLimit: null,
-      used: null,
-      remaining: null,
-    };
-    if (extra?.is_enabled && Number.isFinite(Number(extra.monthly_limit)) && Number.isFinite(Number(extra.used_credits))) {
-      const scale = 10 ** Number(extra.decimal_places || 0);
-      provider.extraUsage.monthlyLimit = Number(extra.monthly_limit) / scale;
-      provider.extraUsage.used = Number(extra.used_credits) / scale;
-      provider.extraUsage.remaining = Math.max(0, provider.extraUsage.monthlyLimit - provider.extraUsage.used);
-      provider.overageRemaining = provider.extraUsage.remaining;
-    } else if (entry.overageRemaining !== null && entry.overageRemaining !== '' && Number.isFinite(Number(entry.overageRemaining))) {
-      provider.extraUsage.remaining = Number(entry.overageRemaining);
-      provider.overageRemaining = Number(entry.overageRemaining);
-    }
-    // Dollar-denominated pools (e.g. promotional credit grants) appear under opaque keys with limit_dollars set.
-    provider.creditPools = Object.entries(raw).filter(([, value]) => value?.limit_dollars != null && Number(value.limit_dollars) > 0)
-      .map(([key, value]) => ({ key, limit: Number(value.limit_dollars), used: Number(value.used_dollars) || 0,
-        remaining: Number(value.remaining_dollars ?? value.limit_dollars - value.used_dollars), resetAt: epoch(value.resets_at), locked: value.locked_reason || null }));
+
+  const headers = {
+    Authorization: `Bearer ${token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': 'claude-code/2.1.206',
+  };
+  const [usageResult, prepaidResult] = await Promise.allSettled([
+    fetchJson('https://api.anthropic.com/api/oauth/usage', headers),
+    readClaudePrepaidBalance(headers),
+  ]);
+
+  let provider = fallback;
+  let quotaBalance = null;
+  const raw = usageResult.value;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    provider = quotaProvider(fallback.id, 'Claude', raw, Date.now(), entry.email);
+    applyClaudeUsage(provider, raw);
     const balance = raw.spend?.balance;
-    const minor = Number(balance?.amount_minor ?? balance);
-    provider.creditBalance = balance == null ? null : Number.isFinite(minor) ? minor / 10 ** Number(balance?.exponent ?? 2) : null;
+    quotaBalance = minorMoney(balance?.amount_minor ?? balance, balance?.currency || provider.extraUsage.currency, balance?.exponent ?? 2);
     provider.source = 'live account API';
-    return provider;
-  } catch (error) {
-    fallback.source = 'local cache fallback';
-    fallback.warning = `Live account API unavailable: ${error.message}`;
-    return fallback;
+  } else {
+    provider.source = 'local cache fallback';
+    provider.warning = `Live account API unavailable: ${usageResult.reason?.message || 'unexpected response'}`;
   }
+
+  const prepaid = prepaidResult.status === 'fulfilled' ? prepaidResult.value : null;
+  provider.usageCredits = prepaid || quotaBalance || fallback.usageCredits || null;
+  provider.creditBalance = provider.usageCredits?.remaining ?? null;
+  return provider;
 }
 async function readCodexLive(entry, index) {
   const sessionsDir = entry.sessionsDir || paths.codex;
@@ -433,16 +508,14 @@ let cache = { at: 0, data: null };
 async function usage() {
   if (cache.data && Date.now() - cache.at < 8000) return cache.data;
   const config = readJson(paths.config) || {};
-  const claudeEntries = Array.isArray(config?.accounts?.claude) && config.accounts.claude.length
-    ? config.accounts.claude : [{ cache: paths.claude }];
-  const codexEntries = Array.isArray(config?.accounts?.codex) && config.accounts.codex.length
-    ? config.accounts.codex : [{ sessionsDir: paths.codex }];
+  const claudeEntries = quotaAccounts(config, 'claude');
+  const codexEntries = quotaAccounts(config, 'codex');
   const claudeAccounts = await Promise.all(claudeEntries.map(readClaudeLive));
   const codexAccounts = await Promise.all(codexEntries.map(readCodexLive));
   codexAccounts.forEach((p, i) => seedCodexHistory(p, codexEntries[i].sessionsDir || paths.codex));
   [...claudeAccounts, ...codexAccounts].forEach((p) => { recordQuota(p); attachQuotaTrends(p); });
   const anthropicApi = configuredBalance('anthropicApi', 'Anthropic API', config)
-    || unavailable('anthropicApi', 'Anthropic API', 'balance', 'Add the current API balance to config.json');
+    || unavailable('anthropicApi', 'Anthropic API', 'balance', 'See Claude Console for your available API credits.');
   const kilo = await readKilo(config);
   const openRouter = await readOpenRouter(config);
   const providers = [...claudeAccounts, ...codexAccounts, kilo, openRouter, anthropicApi, ...await readAgyAccounts(config)];
@@ -480,8 +553,47 @@ function proxyHeadroom(req, res, port, rest) {
     });
   }).on('error', (e) => { res.writeHead(502); res.end(`headroom :${port} unreachable: ${e.message}`); });
 }
+function prewarmJson(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+async function prewarmRoute(req, res) {
+  try {
+    if (req.method === 'GET') return prewarmJson(res, 200, prewarm.view());
+    if (req.method !== 'PUT') {
+      res.setHeader('Allow', 'GET, PUT');
+      return prewarmJson(res, 405, { error: 'Method not allowed.' });
+    }
+    const origin = req.headers.origin;
+    const host = req.headers.host || '';
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
+    const tailnet = /\.ts\.net(:\d+)?$/i.test(host) && req.headers['tailscale-user-login'];
+    const sameOrigin = origin === `http://${host}` || origin === `https://${host}`;
+    if (!sameOrigin || !(local || tailnet || origin === process.env.LLM_FUEL_ORIGIN)) {
+      return prewarmJson(res, 403, { error: 'Open LLM Fuel on localhost or through its trusted dashboard address to edit schedules.' });
+    }
+    if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
+      return prewarmJson(res, 415, { error: 'Expected JSON.' });
+    }
+    let body = '';
+    req.setEncoding('utf8');
+    for await (const chunk of req) {
+      body += chunk;
+      if (body.length > 4096) return prewarmJson(res, 413, { error: 'Schedule request is too large.' });
+    }
+    let input;
+    try { input = JSON.parse(body); }
+    catch { return prewarmJson(res, 400, { error: 'Could not read the schedule request.' }); }
+    return prewarmJson(res, 200, prewarm.update(input));
+  } catch (error) {
+    if (error instanceof RangeError) return prewarmJson(res, 400, { error: error.message });
+    console.error('Pre-warm settings:', error.message);
+    return prewarmJson(res, 500, { error: 'Could not read or save the pre-warm schedules.' });
+  }
+}
 const server = http.createServer(async (req, res) => {
   const route = req.url.split('?')[0];
+  if (route === '/api/prewarm') return prewarmRoute(req, res);
   if (api[route]) {
     let data; try { data = await api[route](new URL(req.url, 'http://x').searchParams); } catch (e) { data = { error: e.message }; }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -503,6 +615,9 @@ if (require.main === module) {
   // Keep sampling Kilo balance and Claude/Codex quotas even when no dashboard tab is open.
   const sample = () => usage().catch(() => {});
   sample(); setInterval(sample, 5 * 60000).unref();
+  const checkPrewarm = () => prewarm.tick().catch((error) => console.error('Pre-warm scheduler:', error.message));
+  checkPrewarm();
+  setInterval(checkPrewarm, 15_000).unref();
   monitors.startSampling();
 }
-module.exports = { quotaWindow, quotaProvider, readCodex, usage, server, balanceTrend, quotaTrend, kiloError };
+module.exports = { quotaWindow, quotaProvider, readCodex, usage, server, balanceTrend, quotaTrend, kiloError, claudePrepaidBalance, applyClaudeUsage };

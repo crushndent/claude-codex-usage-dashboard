@@ -7,8 +7,8 @@ A private, dependency-free local dashboard for remaining LLM capacity.
 | agy / Antigravity | Per-model pool quotas, resets, prompt and AI credits | Live read-only `agy` localhost API; cache fallback |
 | Codex | 5-hour + weekly remaining | Live client account API; sessions fallback |
 | Claude | 5-hour + weekly remaining | Live client account API; status-line fallback |
-| Claude overage | Credits remaining per account | Local `config.json` balance |
-| Anthropic API | API balance remaining | Local `config.json` balance |
+| Claude usage credits | Prepaid balance per subscription, plus Extra Usage status and monthly cap | Live Claude account API with optional local fallback |
+| Anthropic API | Console credit balance and billing link | Manually reported balance from Claude Console |
 | OpenRouter | Credits remaining | Official `/api/v1/credits` endpoint |
 | Kilo Code | Credits remaining | `kilo profile --json`, with config fallback |
 
@@ -26,10 +26,19 @@ deduplicated into one quota pool. This follows the independently implemented
 approach used by `antigravity-usage`, `antigravity-usage-checker`, and
 `antigravity-pulse`; no Google or Antigravity token is copied into this project.
 
-Claude subscription status does not expose overage balances, and a regular
-Anthropic API key cannot query billing balance. Set `overageRemaining` on each
-Claude account and `providers.anthropicApi.remaining` in the ignored
-`config.json`. These amounts are intentionally local and manually maintained.
+Claude cards read the prepaid usage credit balance through each Claude Code
+profile's OAuth organization. A balance can be available even with Extra Usage
+off. The monthly cap is displayed separately. Set the optional
+`overageRemaining` field on a Claude account for a manually reported USD
+balance if the live balance is unavailable.
+
+Claude Console holds the separate Anthropic API credit balance, including any
+API credits linked from a Claude plan. The published Admin API exposes usage
+and costs. Use the Anthropic API card's [Claude Console billing link](https://platform.claude.com/spending/billing)
+to view the current balance. To display a snapshot in LLM Fuel, set
+`providers.anthropicApi.remaining` and optionally `unit` (defaults to USD) and
+`reportedAt` (ISO 8601 timestamp) in the ignored `config.json`. The card labels
+those balances as manually reported.
 
 ## Start
 
@@ -41,6 +50,19 @@ npm start
 Open <http://127.0.0.1:8787>. To expose it to your LAN, explicitly start with
 `HOST=0.0.0.0 npm start`; do not expose this unauthenticated service to the
 internet.
+
+### Pre-warm usage windows
+
+Open **Pre-warm** to opt in per subscription. Claude uses a daily time, and Codex
+uses a weekly day and time. Save each schedule to apply it. Times follow the
+dashboard server’s time zone, which appears above the schedules. LLM Fuel can
+catch up for five minutes after a scheduled time. Later missed runs wait for the
+next occurrence. The dashboard shows the next attempt and the last result.
+
+Each attempt sends one short request with a low-effort model using the relevant
+Claude or ChatGPT subscription sign-in. The provider determines when a new
+usage window can start. If you have multiple accounts, the links on the Fuel
+cards open whichever account is signed in on the provider’s site.
 
 ### Start automatically on Linux
 
@@ -155,6 +177,8 @@ field deliberately displays “not exposed” rather than estimating it.
 | `CODEX_SESSIONS_DIR` | `~/.codex/sessions` |
 | `AGY_USAGE_CACHE` | `~/.cache/agy/usage.json` |
 | `LLM_DASHBOARD_CONFIG` | `./config.json` |
+| `LLM_FUEL_HISTORY_DIR` | `~/.local/share/llm-fuel` (quota history and pre-warm schedules) |
+| `LLM_FUEL_ORIGIN` | Optional trusted browser origin for schedule edits behind a custom proxy |
 | `KILO_BIN` | `kilo` |
 
 ## Verification
@@ -175,7 +199,7 @@ The page has tabs (deep-linkable as `#fuel`, `#activity`, `#local`, `#headroom`)
 
 1. **Activity** — each Headroom proxy (`HEADROOM_INSTANCES`, default `claude=8787,hermes=8788`): prompt-cache hit rate, requests, tokens, savings, latency, MCP results, recent requests. Also tool and MCP call counts for the last 24h, parsed from Claude Code transcripts (`TRANSCRIPT_ROOTS`) and Codex sessions (`CODEX_ROOTS`).
 2. **Local LLM** — LM Studio (`LMSTUDIO_URL`) loaded models, plus 1h/24h throughput and prompt-cache reuse parsed from llama.cpp timing lines in `~/.lmstudio/server-logs`. Also GPU utilization, VRAM by process, and power (`nvidia-smi`), with 24h sparklines that are sampled every minute and kept in memory.
-3. **Headroom** — the Headroom dashboard embedded through a read-only GET proxy at `/hr/<instance>/…` (settings and other writes are blocked), so it also works over the tailnet.
+3. **Headroom** — the Headroom dashboard embedded through the read-only GET proxy at `/hr/<instance>/…`. The **Open Headroom** link opens the Claude proxy dashboard in a new tab on the same origin, including when LLM Fuel is accessed over Tailscale.
 
 ### Persistent history
 
